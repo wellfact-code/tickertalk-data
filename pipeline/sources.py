@@ -16,7 +16,7 @@ import feedparser
 import requests
 
 # SEC는 연락처가 담긴 User-Agent를 요구한다. 깃허브 Secrets의 SEC_USER_AGENT로 넣는다.
-USER_AGENT = os.environ.get("SEC_USER_AGENT", "TickerTalk contact@example.com")
+USER_AGENT = os.environ.get("SEC_USER_AGENT", "").strip() or "TickerTalk contact@example.com"
 
 
 @dataclass

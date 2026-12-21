@@ -41,7 +41,7 @@ SCHEMA = types.Schema(
 
 
 def _client() -> genai.Client:
-    return genai.Client(api_key=os.environ["GEMINI_API_KEY"])
+    return genai.Client(api_key=os.environ["GEMINI_API_KEY"].strip())
 
 
 def summarize(items: list[dict], client: genai.Client | None = None) -> dict[str, dict]:
