@@ -10,7 +10,7 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 
-from pipeline.sources import fetch_all, enrich_filing
+from pipeline.sources import fetch_all, enrich_filing, norm_title
 from pipeline.summarize import summarize
 from pipeline.push import notify
 
@@ -44,7 +44,14 @@ def main(fetch=fetch_all, summarizer=summarize, notifier=notify, enrich=enrich_f
     seen_set = set(seen)
 
     raw = [r.to_dict() for r in fetch()]
-    uniq = {r["id"]: r for r in raw if r["id"] not in seen_set}
+    recent_titles = {norm_title(x["title_en"]) for x in _load(FEED / "latest.json", {"items": []})["items"]}
+    uniq: dict[str, dict] = {}
+    for r in raw:
+        key = norm_title(r["title"])
+        if r["id"] in seen_set or key in recent_titles:
+            continue
+        recent_titles.add(key)
+        uniq[r["id"]] = r
     # 공신력·최신순으로 골라 한도 안에서 처리 (남은 건 다음 실행에)
     # 우선순위: 공신력 → 대형주(시총 상위 1,000) → 최신
     todo = sorted(uniq.values(), key=lambda r: (r["trust"], r.get("rank", 99999) < 1000, r["published_at"]),

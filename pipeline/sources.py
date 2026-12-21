@@ -110,6 +110,21 @@ def cik_to_ticker(cik: int) -> tuple[str, int] | None:
     return _cik_map.get(cik)
 
 
+# 보도자료 와이어에 넘치는 로펌 '주주 조사·집단소송 모집' 광고
+_SPAM_RE = re.compile(r"(?i)(shareholder (alert|investigation|rights)|investor alert|class action|securities fraud|"
+                      r"law firm|investigat(es|ion) (on behalf|of)|monteverde|rosen law|pomerantz|levi & korsinsky|"
+                      r"bragar|kahn swick|halper sadeh|bronstein|glancy|faruqi|schall law)")
+
+
+def is_spam(title: str) -> bool:
+    return bool(_SPAM_RE.search(title))
+
+
+def norm_title(title: str) -> str:
+    """같은 보도자료가 여러 피드·언어판으로 들어오는 것을 걸러내기 위한 키."""
+    return re.sub(r"[^a-z0-9]", "", title.lower())[:60]
+
+
 # 8-K 항목 중 주가와 거의 무관한 것 (이것만 있는 공시는 건너뜀)
 _ROUTINE_ITEMS = {"5.03", "5.07", "5.08", "9.01"}
 _ITEM_RE = re.compile(r"Item (\d\.\d\d)")
@@ -122,6 +137,8 @@ def parse_feed(src: Source, content: bytes) -> list[RawItem]:
         title = _clean(e.get("title"))
         url = e.get("link", "")
         if not title or not url:
+            continue
+        if is_spam(title):
             continue
         text = _clean(e.get("summary") or e.get("description"))
         if not src.full_text_ok:
