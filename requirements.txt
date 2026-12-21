@@ -1,0 +1,4 @@
+feedparser==6.0.11
+requests>=2.32
+google-genai>=1.0
+google-auth>=2.30

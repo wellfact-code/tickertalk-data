@@ -1,0 +1,55 @@
+name: collect
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"   # 깃허브 크론은 혼잡 시 몇 분 늦게 돌 수 있음
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+concurrency:
+  group: collect
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: gh-pages 브랜치 가져오기 (없으면 새로 만듦)
+        run: |
+          if git ls-remote --exit-code --heads origin gh-pages >/dev/null; then
+            git fetch --depth 1 origin gh-pages
+            git worktree add site origin/gh-pages
+          else
+            git worktree add --detach site
+            (cd site && git checkout --orphan gh-pages && git rm -rfq . )
+          fi
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      - name: 수집·요약·푸시
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
+          FCM_SERVICE_ACCOUNT_JSON: ${{ secrets.FCM_SERVICE_ACCOUNT_JSON }}
+          SITE_DIR: site
+        run: python -m pipeline.run
+
+      - name: gh-pages에 한 커밋으로 덮어쓰기 (히스토리 쌓이지 않게)
+        run: |
+          cd site
+          git config user.name "tickertalk-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add -A
+          git diff --cached --quiet && exit 0
+          git checkout --orphan tmp && git commit -qm "feed $(date -u +%FT%TZ)"
+          git push -f origin HEAD:gh-pages
