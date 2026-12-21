@@ -60,6 +60,7 @@ class RawItem:
     url: str
     published_at: str
     tickers: list[str] = field(default_factory=list)
+    rank: int = 99999  # SEC 목록상 시가총액 순위(작을수록 대형주). 공시 외에는 미상
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -89,22 +90,29 @@ def extract_tickers(text: str) -> list[str]:
 
 
 _CIK_RE = re.compile(r"\((\d{10})\)")
-_cik_map: dict[int, str] | None = None
+_cik_map: dict[int, tuple[str, int]] | None = None
 
 
-def cik_to_ticker(cik: int) -> str | None:
-    """SEC company_tickers.json으로 CIK → 티커 변환 (실행당 한 번 내려받음)."""
+def cik_to_ticker(cik: int) -> tuple[str, int] | None:
+    """SEC company_tickers.json으로 CIK → (티커, 순위). 이 파일은 대략 시가총액 순으로 정렬돼 있다."""
     global _cik_map
     if _cik_map is None:
         try:
             r = requests.get("https://www.sec.gov/files/company_tickers.json",
                              headers={"User-Agent": USER_AGENT}, timeout=20)
             r.raise_for_status()
-            _cik_map = {int(v["cik_str"]): v["ticker"] for v in r.json().values()}
+            _cik_map = {}
+            for v in r.json().values():  # 키 "0","1",… 순서 = 순위
+                _cik_map.setdefault(int(v["cik_str"]), (v["ticker"], len(_cik_map)))
         except Exception as exc:
             print(f"[warn] cik map: {exc}")
             _cik_map = {}
     return _cik_map.get(cik)
+
+
+# 8-K 항목 중 주가와 거의 무관한 것 (이것만 있는 공시는 건너뜀)
+_ROUTINE_ITEMS = {"5.03", "5.07", "5.08", "9.01"}
+_ITEM_RE = re.compile(r"Item (\d\.\d\d)")
 
 
 def parse_feed(src: Source, content: bytes) -> list[RawItem]:
@@ -119,16 +127,20 @@ def parse_feed(src: Source, content: bytes) -> list[RawItem]:
         if not src.full_text_ok:
             text = ""  # 언론 기사: 제목만 사용
         tickers = extract_tickers(f"{title} {text}")
+        rank = 99999
         if src.kind == "filing":
             m = _CIK_RE.search(title)
-            t = cik_to_ticker(int(m.group(1))) if m else None
-            if not t:
+            hit = cik_to_ticker(int(m.group(1))) if m else None
+            if not hit:
                 continue  # 상장 종목이 아닌 공시는 버린다
-            tickers = [t]
+            items_found = set(_ITEM_RE.findall(text))
+            if items_found and items_found <= _ROUTINE_ITEMS:
+                continue  # 주총 결과·정관 변경·첨부만 있는 공시는 버린다
+            tickers, rank = [hit[0]], hit[1]
         items.append(RawItem(
             id=make_id(url, title), source_id=src.id, source_name=src.name,
             kind=src.kind, trust=src.trust, title=title, text=text[:2000],
-            url=url, published_at=_when(e), tickers=tickers,
+            url=url, published_at=_when(e), tickers=tickers, rank=rank,
         ))
     return items
 
@@ -144,3 +156,36 @@ def fetch_all(sources: list[Source] = SOURCES, timeout: int = 20) -> list[RawIte
             print(f"[warn] {src.id}: {exc}")
         time.sleep(0.3)  # SEC 초당 10회 제한 여유
     return out
+
+
+def _html_text(html: str) -> str:
+    html = re.sub(r"(?is)<(script|style)[^>]*>.*?</\1>", " ", html)
+    text = _TAG_RE.sub(" ", html)
+    text = re.sub(r"&nbsp;|&#160;|&#xa0;", " ", text)
+    text = re.sub(r"&amp;", "&", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def enrich_filing(item: dict, max_chars: int = 4000) -> None:
+    """8-K 본문을 가져와 item["text"]에 붙인다. 보도자료(Exhibit 99.x)가 있으면 그것을 우선."""
+    m = re.search(r"/Archives/edgar/data/(\d+)/(\d{18})/", item["url"])
+    if not m:
+        return
+    base = f"https://www.sec.gov/Archives/edgar/data/{m.group(1)}/{m.group(2)}/"
+    try:
+        r = requests.get(base + "index.json", headers={"User-Agent": USER_AGENT}, timeout=15)
+        r.raise_for_status()
+        files = [f["name"] for f in r.json()["directory"]["item"]
+                 if f["name"].lower().endswith((".htm", ".html")) and "index" not in f["name"].lower()]
+        ex99 = [f for f in files if re.search(r"ex-?99", f, re.I)]
+        pick = (ex99 or files)[:1]
+        if not pick:
+            return
+        time.sleep(0.15)
+        d = requests.get(base + pick[0], headers={"User-Agent": USER_AGENT}, timeout=20)
+        d.raise_for_status()
+        body = _html_text(d.text)[:max_chars]
+        item["text"] = f"{item['text']} | 본문: {body}"
+    except Exception as exc:
+        print(f"[warn] enrich {item['id']}: {exc}")
+    time.sleep(0.15)

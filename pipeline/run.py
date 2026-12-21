@@ -10,7 +10,7 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 
-from pipeline.sources import fetch_all
+from pipeline.sources import fetch_all, enrich_filing
 from pipeline.summarize import summarize
 from pipeline.push import notify
 
@@ -38,7 +38,7 @@ def _age_min(iso: str, now: datetime) -> float:
     return (now - datetime.fromisoformat(iso.replace("Z", "+00:00"))).total_seconds() / 60
 
 
-def main(fetch=fetch_all, summarizer=summarize, notifier=notify) -> dict:
+def main(fetch=fetch_all, summarizer=summarize, notifier=notify, enrich=enrich_filing) -> dict:
     now = datetime.now(timezone.utc)
     seen: list[str] = _load(STATE, [])
     seen_set = set(seen)
@@ -46,10 +46,15 @@ def main(fetch=fetch_all, summarizer=summarize, notifier=notify) -> dict:
     raw = [r.to_dict() for r in fetch()]
     uniq = {r["id"]: r for r in raw if r["id"] not in seen_set}
     # 공신력·최신순으로 골라 한도 안에서 처리 (남은 건 다음 실행에)
-    todo = sorted(uniq.values(), key=lambda r: (r["trust"], r["published_at"]), reverse=True)[:MAX_NEW]
+    # 우선순위: 공신력 → 대형주(시총 상위 1,000) → 최신
+    todo = sorted(uniq.values(), key=lambda r: (r["trust"], r.get("rank", 99999) < 1000, r["published_at"]),
+                  reverse=True)[:MAX_NEW]
     if not todo:
         print("[info] 새 항목 없음")
         return {"new": 0}
+    for r in todo:
+        if r["kind"] == "filing" and enrich:
+            enrich(r)
 
     sums = summarizer(todo)
     done = []
