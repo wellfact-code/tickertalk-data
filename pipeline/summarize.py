@@ -8,7 +8,9 @@ import time
 from google import genai
 from google.genai import types
 
-MODEL = os.environ.get("GEMINI_MODEL", "gemini-flash-latest")
+MODEL = os.environ.get("GEMINI_MODEL", "").strip()
+# 지정 모델이 없거나 사라졌을 때 쓸 후보 (앞쪽 우선)
+_PREFER = ("flash-lite", "flash")
 BATCH = int(os.environ.get("GEMINI_BATCH", "12"))
 
 SYSTEM = """너는 한국 개인 투자자를 위한 해외 증시 속보 편집자다.
@@ -44,9 +46,28 @@ def _client() -> genai.Client:
     return genai.Client(api_key=os.environ["GEMINI_API_KEY"].strip())
 
 
+def resolve_model(client: genai.Client) -> str:
+    """사용 가능한 모델 중 GEMINI_MODEL, 없으면 가장 최신 Flash 계열을 고른다."""
+    names = []
+    for m in client.models.list():
+        acts = getattr(m, "supported_actions", None) or []
+        if "generateContent" in acts:
+            names.append(m.name.removeprefix("models/"))
+    if MODEL and MODEL in names:
+        return MODEL
+    stable = [n for n in names if "flash" in n and not any(x in n for x in ("preview", "exp", "image", "tts", "audio", "live", "thinking"))]
+    for key in _PREFER:
+        cands = sorted((n for n in stable if key in n and (key != "flash" or "lite" not in n)), reverse=True)
+        if cands:
+            print(f"[info] gemini model: {cands[0]} (사용 가능: {', '.join(sorted(stable))})")
+            return cands[0]
+    raise RuntimeError(f"Flash 모델을 찾지 못함: {names}")
+
+
 def summarize(items: list[dict], client: genai.Client | None = None) -> dict[str, dict]:
     """items: RawItem dict 목록 → {id: 요약 dict}. 실패한 배치는 건너뛰고 다음 실행 때 재시도."""
     client = client or _client()
+    model = resolve_model(client)
     out: dict[str, dict] = {}
     for i in range(0, len(items), BATCH):
         chunk = [{"id": it["id"], "source": it["source_name"], "title": it["title"],
@@ -54,7 +75,7 @@ def summarize(items: list[dict], client: genai.Client | None = None) -> dict[str
         for attempt in range(3):
             try:
                 resp = client.models.generate_content(
-                    model=MODEL,
+                    model=model,
                     contents=json.dumps(chunk, ensure_ascii=False),
                     config=types.GenerateContentConfig(
                         system_instruction=SYSTEM,
