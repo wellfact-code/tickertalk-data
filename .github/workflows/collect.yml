@@ -2,7 +2,7 @@ name: collect
 
 on:
   schedule:
-    - cron: "3-59/10 * * * *"   # 정각 혼잡을 피해 매시 3,13,23…분. 혼잡 시 몇 분 늦을 수 있음
+    - cron: "*/10 * * * *"   # 정각 혼잡을 피해 매시 3,13,23…분. 혼잡 시 몇 분 늦을 수 있음
   workflow_dispatch: {}
 
 permissions:
