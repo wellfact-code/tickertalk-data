@@ -29,14 +29,14 @@ class T(unittest.TestCase):
             fake_sum = lambda todo: {r["id"]: {"title_ko": "애크미, 3분기 매출 사상 최대", "summary_ko": "매출 20% 증가.",
                                                "explain_ko": "", "category": "earnings", "importance": 3, "tickers": ["ACME"]} for r in todo}
             sent = []
-            res = run.main(fetch=lambda: items, summarizer=fake_sum, notifier=lambda xs: sent.extend(xs) or len(xs), enrich=None)
+            res = run.main(fetch=lambda: items, summarizer=fake_sum, notifier=lambda xs: sent.extend(xs) or len(xs), enrich=None, enrich_kr=None, update_stocks=None)
             self.assertEqual(res["new"], 1)
             latest = json.loads((Path(d) / "v1/latest.json").read_text())
             self.assertEqual(latest["items"][0]["title_ko"], "애크미, 3분기 매출 사상 최대")
             self.assertTrue((Path(d) / "v1/tickers/ACME.json").exists())
             self.assertEqual(len(sent), 1)
             # 두 번째 실행: 같은 기사는 다시 처리하지 않음
-            self.assertEqual(run.main(fetch=lambda: items, summarizer=fake_sum, notifier=lambda xs: 0, enrich=None)["new"], 0)
+            self.assertEqual(run.main(fetch=lambda: items, summarizer=fake_sum, notifier=lambda xs: 0, enrich=None, enrich_kr=None, update_stocks=None)["new"], 0)
 
 
 if __name__ == "__main__":

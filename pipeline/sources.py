@@ -163,7 +163,8 @@ def parse_feed(src: Source, content: bytes) -> list[RawItem]:
 
 
 def fetch_all(sources: list[Source] = SOURCES, timeout: int = 20) -> list[RawItem]:
-    out: list[RawItem] = []
+    from pipeline.dart import fetch_disclosures  # 순환 import 방지
+    out: list[RawItem] = fetch_disclosures()
     for src in sources:
         try:
             r = requests.get(src.url, headers={"User-Agent": USER_AGENT}, timeout=timeout)

@@ -11,6 +11,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from pipeline.sources import fetch_all, enrich_filing, norm_title
+from pipeline.dart import enrich_disclosure
+from pipeline import stocks
 from pipeline.summarize import summarize
 from pipeline.push import notify
 
@@ -38,8 +40,14 @@ def _age_min(iso: str, now: datetime) -> float:
     return (now - datetime.fromisoformat(iso.replace("Z", "+00:00"))).total_seconds() / 60
 
 
-def main(fetch=fetch_all, summarizer=summarize, notifier=notify, enrich=enrich_filing) -> dict:
+def main(fetch=fetch_all, summarizer=summarize, notifier=notify, enrich=enrich_filing,
+         enrich_kr=enrich_disclosure, update_stocks=stocks.update) -> dict:
     now = datetime.now(timezone.utc)
+    if update_stocks:
+        try:
+            update_stocks(FEED, SITE / "_state", now)
+        except Exception as exc:
+            print(f"[warn] stocks: {exc}")
     seen: list[str] = _load(STATE, [])
     seen_set = set(seen)
 
@@ -62,6 +70,8 @@ def main(fetch=fetch_all, summarizer=summarize, notifier=notify, enrich=enrich_f
     for r in todo:
         if r["kind"] == "filing" and enrich:
             enrich(r)
+        elif r["kind"] == "kr_filing" and enrich_kr:
+            enrich_kr(r)
 
     sums = summarizer(todo)
     done = []
@@ -76,7 +86,10 @@ def main(fetch=fetch_all, summarizer=summarize, notifier=notify, enrich=enrich_f
             "title_en": r["title"], "title_ko": s["title_ko"], "summary_ko": s["summary_ko"],
             "explain_ko": s["explain_ko"], "category": s["category"],
             "importance": max(1, min(3, int(s["importance"]))),
-            "tickers": sorted(set(r["tickers"]) | {t.upper() for t in s["tickers"]})[:5],
+            "market": "KR" if r["kind"] == "kr_filing" else "US",
+            "tickers": (r["tickers"] if r["kind"] == "kr_filing"
+                        else sorted(set(r["tickers"]) | {t.upper() for t in s["tickers"]
+                                                          if not t.isdigit()}))[:5],
         })
 
     latest = _load(FEED / "latest.json", {"items": []})["items"]
